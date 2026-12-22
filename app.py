@@ -222,10 +222,12 @@ def do_exact(song, album, artist):
 def extract_audio_url(vid):
     import yt_dlp
     last = None
-    for client in ("android_vr", "mweb", "tv", "web_safari", "web",
-                   "ios", "android"):
+    for client in ("visionos", "web_embedded", "mweb", "tv",
+                   "web_safari", "web", "android_vr", "ios",
+                   "android"):
         opts = {"format": "bestaudio/best", "quiet": True,
                 "no_warnings": True, "skip_download": True,
+                "js_runtimes": {"node": {}},
                 "extractor_args": {"youtube": {"player_client": [client]}}}
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -296,9 +298,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def pipe_ytdlp(self, vid):
         """Fallback: let yt-dlp's own downloader fetch and pipe audio."""
-        for client in ("android_vr", "mweb", "tv", "web_safari"):
+        for client in ("visionos", "web_embedded", "mweb", "tv",
+                       "web_safari", "android_vr"):
             proc = subprocess.Popen(
                 [sys.executable, "-m", "yt_dlp", "--no-warnings",
+                 "--js-runtimes", "node",
                  "--extractor-args",
                  "youtube:player_client=" + client,
                  "-f", "bestaudio/best", "-o", "-",
