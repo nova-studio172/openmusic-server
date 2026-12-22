@@ -253,12 +253,14 @@ def do_exact(song, album, artist):
     return {"Tracks": tracks}
 
 
-def _extract_client(vid, client):
+def _extract_client(vid, client, proxy=None):
     import yt_dlp
     opts = {"quiet": True, "no_warnings": True, "skip_download": True,
             "socket_timeout": 10,
             "js_runtimes": {"node": {}},
             "extractor_args": {"youtube": {"player_client": [client]}}}
+    if proxy:
+        opts["proxy"] = proxy
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(
             "https://www.youtube.com/watch?v=" + vid, download=False)
@@ -295,6 +297,15 @@ def extractor_service_url(vid):
 
 def extract_audio_url(vid):
     last = None
+    if os.environ.get("USE_VPNGATE"):
+        for client in ("visionos", "web_embedded"):
+            try:
+                return _extract_client(vid, client,
+                                       proxy="socks5h://127.0.0.1:7890")
+            except Exception as e:
+                last = e
+                print("stream vpngate client failed:", client,
+                      str(e)[:100], flush=True)
     try:
         return extractor_service_url(vid)
     except Exception as e:

@@ -25,6 +25,7 @@ Then add the server URL in the Openmusic app.
 ## Credits
 
 - Server specification: [OatsCG/openmusic-Server-Specs](https://github.com/OatsCG/openmusic-Server-Specs) (MIT) — thank you, OatsCG.
+- Residential egress pool: [erick-hj010/vpngate-auto-sub](https://github.com/erick-hj010/vpngate-auto-sub) (MIT) with [Mihomo](https://github.com/MetaCubeX/mihomo) — thank you.
 - PO token generation: [bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) (GPL-3.0) — thank you, Brainicism.
 - YouTube Music access: [ytmusicapi](https://github.com/sigma67/ytmusicapi) (MIT) — thank you, sigma67 and contributors.
 
