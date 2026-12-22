@@ -357,7 +357,15 @@ class Handler(BaseHTTPRequestHandler):
                 headers["Range"] = self.headers["Range"]
             req = urllib.request.Request(url, headers=headers)
             try:
-                r = urllib.request.urlopen(req, timeout=30)
+                if os.environ.get("USE_VPNGATE"):
+                    import socks
+                    from sockshandler import SocksiPyHandler
+                    opener = urllib.request.build_opener(
+                        SocksiPyHandler(socks.SOCKS5, "127.0.0.1", 7890,
+                                        rdns=True))
+                    r = opener.open(req, timeout=30)
+                else:
+                    r = urllib.request.urlopen(req, timeout=30)
                 break
             except urllib.error.HTTPError as e:
                 print("stream proxy HTTP", e.code, "attempt", attempt,
@@ -385,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                        "web_safari", "android_vr"):
             proc = subprocess.Popen(
                 [sys.executable, "-m", "yt_dlp", "--no-warnings",
+                 "--proxy", "socks5h://127.0.0.1:7890",
                  "--js-runtimes", "node",
                  "--extractor-args",
                  "youtube:player_client=" + client,
