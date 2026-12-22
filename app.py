@@ -276,10 +276,39 @@ def _extract_client(vid, client):
             or info.get("http_headers") or {})
 
 
+def extractor_service_url(vid):
+    base = os.environ.get("EXTRACTOR_URL", "").rstrip("/")
+    if not base:
+        raise RuntimeError("no extractor service configured")
+    req = urllib.request.Request(base + "/streams/" + vid)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.load(r)
+    streams = [a for a in data.get("audioStreams") or [] if a.get("url")]
+    if not streams:
+        raise RuntimeError("extractor service returned no streams")
+    streams.sort(key=lambda a: ("M4A" in str(a.get("format", "")),
+                                a.get("bitrate") or 0))
+    print("stream extractor-service ok:", streams[-1].get("format"),
+          flush=True)
+    return streams[-1]["url"], {}
+
+
 def extract_audio_url(vid):
     last = None
-    for client in ("visionos", "web_embedded", "visionos",
-                   "web_embedded", "mweb", "tv"):
+    for client in ("visionos", "web_embedded"):
+        try:
+            return _extract_client(vid, client)
+        except Exception as e:
+            last = e
+            print("stream client failed:", client, str(e)[:100],
+                  flush=True)
+            time.sleep(1)
+    try:
+        return extractor_service_url(vid)
+    except Exception as e:
+        print("stream extractor-service failed:", str(e)[:120],
+              flush=True)
+    for client in ("visionos", "web_embedded", "mweb", "tv"):
         try:
             return _extract_client(vid, client)
         except Exception as e:
