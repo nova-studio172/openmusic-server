@@ -416,7 +416,15 @@ class Handler(BaseHTTPRequestHandler):
         p = parse_qs(u.query)
         q = lambda k: (p.get(k) or [""])[0]
         try:
-            if u.path == "/status":
+            if u.path == "/debug/proxy":
+                import subprocess
+                out = subprocess.run(
+                    ["curl", "-s", "--max-time", "20", "-x",
+                     "socks5h://127.0.0.1:7890", "https://api.ipify.org"],
+                    capture_output=True, text=True)
+                self.send_json({"exit_ip": out.stdout.strip(),
+                                "err": out.stderr[:200]})
+            elif u.path == "/status":
                 self.send_json({
                     "online": True,
                     "title": "Nova Studio Openmusic",
