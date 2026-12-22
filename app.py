@@ -11,6 +11,7 @@ IDs are persistent and stateless:
   ArtistID   = YouTube channelId (UC...)
 """
 import difflib
+import urllib.request
 import json
 import os
 import re
@@ -216,6 +217,16 @@ def do_exact(song, album, artist):
     return {"Tracks": tracks}
 
 
+def extract_audio_url(vid):
+    import yt_dlp
+    opts = {"format": "bestaudio[ext=m4a]/bestaudio", "quiet": True,
+            "no_warnings": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(
+            "https://music.youtube.com/watch?v=" + vid, download=False)
+    return info["url"]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print("%s %s" % (self.command, self.path), flush=True)
@@ -227,6 +238,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def proxy_stream(self, vid):
+        url = cached(("stream", vid), lambda: extract_audio_url(vid))
+        headers = {"User-Agent": "Mozilla/5.0"}
+        if self.headers.get("Range"):
+            headers["Range"] = self.headers["Range"]
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            self.send_response(r.status)
+            for h in ("Content-Type", "Content-Length", "Content-Range",
+                      "Accept-Ranges"):
+                if r.headers.get(h):
+                    self.send_header(h, r.headers[h])
+            self.end_headers()
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -257,13 +287,17 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/playback":
                 pid = q("id")
                 vid = pid[:-1] if pid.endswith(("c", "e")) else pid
-                self.send_json({"PlaybackID": pid, "YT_Video_ID": None,
+                host = self.headers.get("Host", "")
+                self.send_json({"PlaybackID": pid, "YT_Video_ID": vid,
                                 "YT_Audio_ID": vid,
-                                "Playback_Audio_URL": None})
+                                "Playback_Audio_URL":
+                                    "https://%s/stream?id=%s" % (host, vid)})
             elif u.path == "/exact":
                 self.send_json(do_exact(q("song"), q("album"), q("artist")))
             elif u.path == "/explore":
                 self.send_json(do_explore())
+            elif u.path == "/stream":
+                self.proxy_stream(q("id"))
             elif u.path in ("/playlistinfo", "/playlisttracks"):
                 out = {"name": "", "description": "", "artwork": "",
                        "playlistID": q("id")}
