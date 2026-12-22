@@ -295,20 +295,14 @@ def extractor_service_url(vid):
 
 def extract_audio_url(vid):
     last = None
-    for client in ("visionos", "web_embedded"):
-        try:
-            return _extract_client(vid, client)
-        except Exception as e:
-            last = e
-            print("stream client failed:", client, str(e)[:100],
-                  flush=True)
-            time.sleep(1)
     try:
         return extractor_service_url(vid)
     except Exception as e:
+        last = e
         print("stream extractor-service failed:", str(e)[:120],
               flush=True)
-    for client in ("visionos", "web_embedded", "mweb", "tv"):
+    for client in ("visionos", "web_embedded", "visionos",
+                   "web_embedded", "mweb", "tv"):
         try:
             return _extract_client(vid, client)
         except Exception as e:
