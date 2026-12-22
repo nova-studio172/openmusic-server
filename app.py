@@ -220,7 +220,7 @@ def do_exact(song, album, artist):
 def extract_audio_url(vid):
     import yt_dlp
     last = None
-    for client in ("mweb", "tv", "web_safari", "web", "android_vr",
+    for client in ("android_vr", "mweb", "tv", "web_safari", "web",
                    "ios", "android"):
         opts = {"format": "bestaudio/best", "quiet": True,
                 "no_warnings": True, "skip_download": True,
@@ -231,7 +231,7 @@ def extract_audio_url(vid):
                     "https://www.youtube.com/watch?v=" + vid, download=False)
             if info.get("url"):
                 print("stream client ok:", client, flush=True)
-                return info["url"]
+                return info["url"], info.get("http_headers") or {}
             fmts = [f for f in info.get("formats") or []
                     if f.get("url") and f.get("acodec") not in (None, "none")]
             if fmts:
@@ -239,7 +239,9 @@ def extract_audio_url(vid):
                                          f.get("abr") or 0))
                 print("stream client ok (format pick):", client,
                       fmts[-1].get("format_id"), flush=True)
-                return fmts[-1]["url"]
+                return (fmts[-1]["url"],
+                        fmts[-1].get("http_headers")
+                        or info.get("http_headers") or {})
         except Exception as e:
             last = e
             print("stream client failed:", client, str(e)[:120], flush=True)
@@ -259,12 +261,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def proxy_stream(self, vid):
-        url = cached(("stream", vid), lambda: extract_audio_url(vid))
-        headers = {"User-Agent": "Mozilla/5.0"}
-        if self.headers.get("Range"):
-            headers["Range"] = self.headers["Range"]
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=30) as r:
+        for attempt in range(2):
+            url, fmt_headers = cached(("stream", vid),
+                                      lambda: extract_audio_url(vid))
+            headers = dict(fmt_headers)
+            headers.setdefault("User-Agent", "Mozilla/5.0")
+            if self.headers.get("Range"):
+                headers["Range"] = self.headers["Range"]
+            req = urllib.request.Request(url, headers=headers)
+            try:
+                r = urllib.request.urlopen(req, timeout=30)
+                break
+            except urllib.error.HTTPError as e:
+                print("stream proxy HTTP", e.code, "attempt", attempt,
+                      flush=True)
+                _cache.pop(("stream", vid), None)
+                if attempt == 1:
+                    raise
+        with r:
             self.send_response(r.status)
             for h in ("Content-Type", "Content-Length", "Content-Range",
                       "Accept-Ranges"):
