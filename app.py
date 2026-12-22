@@ -334,6 +334,45 @@ def _warm():
         time.sleep(1800)
 
 
+class CurlResponse:
+    def __init__(self, proc, status, headers):
+        self.proc = proc
+        self.status = status
+        self.headers = headers
+    def read(self, n=-1):
+        return self.proc.stdout.read(n)
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        self.proc.kill()
+
+
+def curl_proxy_open(url, headers):
+    cmd = ["curl", "-sS", "--max-time", "300", "-x",
+           "socks5h://127.0.0.1:7890", "-D", "-"]
+    for k, v in headers.items():
+        cmd += ["-H", f"{k}: {v}"]
+    cmd.append(url)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    status = 0
+    hdrs = {}
+    while True:
+        line = proc.stdout.readline().decode("latin-1").strip()
+        if not line:
+            break
+        if line.startswith("HTTP/"):
+            status = int(line.split()[1])
+            hdrs = {}
+        elif ":" in line:
+            k, v = line.split(":", 1)
+            hdrs[k.strip()] = v.strip()
+    if status >= 400:
+        proc.kill()
+        raise urllib.error.HTTPError(url, status, "curl proxy", hdrs, None)
+    return CurlResponse(proc, status, hdrs)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, fmt, *args):
@@ -358,12 +397,7 @@ class Handler(BaseHTTPRequestHandler):
             req = urllib.request.Request(url, headers=headers)
             try:
                 if os.environ.get("USE_VPNGATE"):
-                    import socks
-                    from sockshandler import SocksiPyHandler
-                    opener = urllib.request.build_opener(
-                        SocksiPyHandler(socks.SOCKS5, "127.0.0.1", 7890,
-                                        rdns=True))
-                    r = opener.open(req, timeout=30)
+                    r = curl_proxy_open(url, headers)
                 else:
                     r = urllib.request.urlopen(req, timeout=30)
                 break

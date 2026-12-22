@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-pip git ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --break-system-packages --no-cache-dir \
-      ytmusicapi yt-dlp bgutil-ytdlp-pot-provider PySocks sockshandler
+      ytmusicapi yt-dlp bgutil-ytdlp-pot-provider
 RUN git clone --single-branch --branch 2.0.2 --depth 1 \
       https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
     && cd /opt/bgutil/server && npm ci && npx tsc
