@@ -29,10 +29,10 @@ _cache = {}
 CACHE_TTL = 600
 
 
-def cached(key, fn):
+def cached(key, fn, ttl=CACHE_TTL):
     now = time.time()
     hit = _cache.get(key)
-    if hit and now - hit[0] < CACHE_TTL:
+    if hit and now - hit[0] < ttl:
         return hit[1]
     val = fn()
     _cache[key] = (now, val)
@@ -247,9 +247,9 @@ def do_exact(song, album, artist):
 def extract_audio_url(vid):
     import yt_dlp
     last = None
-    for client in ("visionos", "web_embedded", "mweb", "tv",
-                   "web_safari", "web", "android_vr", "ios",
-                   "android"):
+    clients = ("visionos", "web_embedded", "mweb", "tv",
+               "web_safari", "web", "android_vr", "ios", "android")
+    for client in clients + ("visionos", "web_embedded") * 4:
         opts = {"quiet": True,
                 "no_warnings": True, "skip_download": True,
                 "js_runtimes": {"node": {}},
@@ -292,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
     def proxy_stream(self, vid):
         for attempt in range(2):
             url, fmt_headers = cached(("stream", vid),
-                                      lambda: extract_audio_url(vid))
+                                      lambda: extract_audio_url(vid), ttl=18000)
             headers = dict(fmt_headers)
             headers.setdefault("User-Agent", "Mozilla/5.0")
             if self.headers.get("Range"):
@@ -389,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "https://%s/stream/%s.m4a" % (host, vid)})
                 threading.Thread(
                     target=lambda: cached(("stream", vid),
-                                          lambda: extract_audio_url(vid)),
+                                          lambda: extract_audio_url(vid), ttl=18000),
                     daemon=True).start()
             elif u.path == "/exact":
                 self.send_json(do_exact(q("song"), q("album"), q("artist")))
