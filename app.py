@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Openmusic-compatible server backed by YouTube Music (via ytmusicapi).
+
+Implements the endpoint/return-type spec from
+https://github.com/OatsCG/openmusic-Server-Specs (MIT).
+
+IDs are persistent and stateless:
+  TrackID    = YouTube videoId
+  PlaybackID = videoId + 'c' (clean) / 'e' (explicit)
+  AlbumID    = YouTube Music browseId (MPREb_...)
+  ArtistID   = YouTube channelId (UC...)
+"""
+import difflib
+import json
+import os
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from ytmusicapi import YTMusic
+
+yt = YTMusic()
+_cache = {}
+CACHE_TTL = 600
+
+
+def cached(key, fn):
+    now = time.time()
+    hit = _cache.get(key)
+    if hit and now - hit[0] < CACHE_TTL:
+        return hit[1]
+    val = fn()
+    _cache[key] = (now, val)
+    return val
+
+
+def artwork(thumbs):
+    """Demo server returns the lh3.googleusercontent.com token only."""
+    if not thumbs:
+        return ""
+    url = thumbs[-1].get("url", "")
+    m = re.match(r"https://lh3\.googleusercontent\.com/([^=]+)", url)
+    return m.group(1) if m else url
+
+
+def parse_count(s):
+    if not s:
+        return 0
+    if isinstance(s, (int, float)):
+        return int(s)
+    s = str(s).replace(",", "").strip()
+    m = re.match(r"([\d.]+)\s*([KMB])?", s, re.I)
+    if not m:
+        return 0
+    n = float(m.group(1))
+    mult = {"K": 1e3, "M": 1e6, "B": 1e9}.get((m.group(2) or "").upper(), 1)
+    return int(n * mult)
+
+
+def artist_obj(a, thumbs=None, subscribers=0):
+    return {
+        "ArtistID": a.get("id") or a.get("browseId") or "",
+        "Name": a.get("name") or a.get("artist") or "",
+        "Profile_Photo": artwork(thumbs) if thumbs else "",
+        "Subscribers": parse_count(subscribers),
+    }
+
+
+def album_obj(al, fallback_artist=None):
+    artists = [artist_obj(a) for a in al.get("artists") or []]
+    if not artists and fallback_artist:
+        artists = [fallback_artist]
+    return {
+        "AlbumID": al.get("browseId") or al.get("id") or "",
+        "Title": al.get("title") or al.get("name") or "",
+        "Artwork": artwork(al.get("thumbnails")),
+        "AlbumType": al.get("type") or "Album",
+        "Year": int(al.get("year") or 0),
+        "Artists": artists,
+    }
+
+
+def track_obj(t, index=0, album=None):
+    vid = t.get("videoId") or ""
+    artists = [artist_obj(a) for a in t.get("artists") or []]
+    if album is None:
+        al = t.get("album") or {}
+        if al.get("id"):
+            album = album_obj(
+                {"browseId": al["id"], "title": al.get("name"),
+                 "thumbnails": t.get("thumbnails"), "type": "Album"},
+                fallback_artist=artists[0] if artists else None)
+        else:
+            album = {
+                "AlbumID": "single:" + vid,
+                "Title": t.get("title") or "",
+                "Artwork": artwork(t.get("thumbnails")),
+                "AlbumType": "Single",
+                "Year": 0,
+                "Artists": artists,
+            }
+    explicit = bool(t.get("isExplicit"))
+    return {
+        "TrackID": vid,
+        "Title": t.get("title") or "",
+        "Playback_Clean": (vid + "c") if vid else None,
+        "Playback_Explicit": (vid + "e") if (vid and explicit) else None,
+        "Length": int(t.get("duration_seconds") or 0),
+        "Index": index,
+        "Views": parse_count(t.get("views")),
+        "Album": album,
+        "Features": [],
+    }
+
+
+def do_search(q):
+    def run():
+        songs = yt.search(q, filter="songs", limit=20)
+        albums = yt.search(q, filter="albums", limit=10)
+        artists = yt.search(q, filter="artists", limit=10)
+        return {
+            "Tracks": [track_obj(t, i) for i, t in enumerate(songs)
+                       if t.get("videoId")],
+            "Albums": [album_obj(a) for a in albums
+                       if (a.get("type") or "Album") != "Single"],
+            "Singles": [album_obj(a) for a in albums
+                        if (a.get("type") or "") == "Single"],
+            "Artists": [artist_obj(
+                {"id": a.get("browseId"), "name": a.get("artist")},
+                thumbs=a.get("thumbnails"),
+                subscribers=a.get("subscribers")) for a in artists],
+        }
+    return cached(("search", q), run)
+
+
+def do_album(album_id):
+    if album_id.startswith("single:"):
+        vid = album_id.split(":", 1)[1]
+        song = cached(("song", vid), lambda: yt.get_song(vid))
+        d = song.get("videoDetails", {})
+        t = {"videoId": vid, "title": d.get("title"),
+             "duration_seconds": int(d.get("lengthSeconds") or 0),
+             "artists": [{"name": d.get("author"), "id": d.get("channelId")}],
+             "thumbnails": d.get("thumbnail", {}).get("thumbnails"),
+             "views": d.get("viewCount")}
+        alb = track_obj(t)["Album"]
+        alb["Tracks"] = [track_obj(t, 0, album=alb)]
+        alb["Features"] = []
+        return alb
+
+    def run():
+        al = yt.get_album(album_id)
+        base = album_obj({**al, "browseId": album_id})
+        base["Tracks"] = [track_obj(t, i, album=base)
+                          for i, t in enumerate(al.get("tracks") or [])
+                          if t.get("videoId")]
+        base["Features"] = []
+        return base
+    return cached(("album", album_id), run)
+
+
+def do_artist(artist_id):
+    def run():
+        ar = yt.get_artist(artist_id)
+        me = artist_obj({"id": artist_id, "name": ar.get("name")},
+                        thumbs=ar.get("thumbnails"),
+                        subscribers=ar.get("subscribers"))
+        def shelf(key):
+            sec = ar.get(key) or {}
+            return [album_obj({**a, "artists": [{"name": ar.get("name"),
+                                                 "id": artist_id}]})
+                    for a in sec.get("results") or []]
+        songs = (ar.get("songs") or {}).get("results") or []
+        return {
+            **me,
+            "Albums": shelf("albums"),
+            "Singles": shelf("singles"),
+            "Tracks": [track_obj(t, i) for i, t in enumerate(songs)
+                       if t.get("videoId")],
+        }
+    return cached(("artist", artist_id), run)
+
+
+def do_explore():
+    def run():
+        shelves = []
+        for shelf in yt.get_home(limit=6):
+            albums = [album_obj(c) for c in shelf.get("contents") or []
+                      if str(c.get("browseId", "")).startswith("MPREb_")]
+            if albums:
+                shelves.append({"Title": shelf.get("title") or "",
+                                "Albums": albums})
+        return {"Shelves": shelves}
+    return cached(("explore",), run)
+
+
+def do_exact(song, album, artist):
+    q = " ".join(x for x in [song, artist] if x)
+    results = cached(("exact", q),
+                     lambda: yt.search(q, filter="songs", limit=10))
+    tracks = []
+    for i, t in enumerate(results):
+        if not t.get("videoId"):
+            continue
+        obj = track_obj(t, i)
+        obj["titleScore"] = difflib.SequenceMatcher(
+            None, song.lower(), obj["Title"].lower()).ratio()
+        obj["albumScore"] = difflib.SequenceMatcher(
+            None, album.lower(), obj["Album"]["Title"].lower()).ratio()
+        names = ", ".join(a["Name"] for a in obj["Album"]["Artists"])
+        obj["artistScore"] = difflib.SequenceMatcher(
+            None, artist.lower(), names.lower()).ratio()
+        tracks.append(obj)
+    return {"Tracks": tracks}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        print("%s %s" % (self.command, self.path), flush=True)
+
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        p = parse_qs(u.query)
+        q = lambda k: (p.get(k) or [""])[0]
+        try:
+            if u.path == "/status":
+                self.send_json({
+                    "online": True,
+                    "title": "Nova Studio Openmusic",
+                    "body": "Personal Openmusic-compatible server backed by YouTube Music.",
+                    "footer": "",
+                    "om_verify": "",
+                })
+            elif u.path == "/search":
+                self.send_json(do_search(q("q")))
+            elif u.path == "/quick":
+                res = cached(("quick", q("q")),
+                             lambda: yt.search(q("q"), filter="songs",
+                                               limit=5))
+                self.send_json({"Tracks": [track_obj(t, i)
+                                           for i, t in enumerate(res)
+                                           if t.get("videoId")]})
+            elif u.path == "/album":
+                self.send_json(do_album(q("id")))
+            elif u.path == "/artist":
+                self.send_json(do_artist(q("id")))
+            elif u.path == "/playback":
+                pid = q("id")
+                vid = pid[:-1] if pid.endswith(("c", "e")) else pid
+                self.send_json({"PlaybackID": pid, "YT_Video_ID": None,
+                                "YT_Audio_ID": vid,
+                                "Playback_Audio_URL": None})
+            elif u.path == "/exact":
+                self.send_json(do_exact(q("song"), q("album"), q("artist")))
+            elif u.path == "/explore":
+                self.send_json(do_explore())
+            elif u.path in ("/playlistinfo", "/playlisttracks"):
+                out = {"name": "", "description": "", "artwork": "",
+                       "playlistID": q("id")}
+                if u.path == "/playlisttracks":
+                    out["tracks"] = []
+                self.send_json(out)
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:  # keep the app from hanging on upstream errors
+            print("ERROR", u.path, repr(e), flush=True)
+            self.send_json({"error": str(e)}, 502)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "6969"))
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
