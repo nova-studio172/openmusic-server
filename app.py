@@ -222,7 +222,7 @@ def extract_audio_url(vid):
     last = None
     for client in ("android_vr", "ios", "tv", "web_safari", "mweb",
                    "android", "web"):
-        opts = {"format": "bestaudio[ext=m4a]/bestaudio", "quiet": True,
+        opts = {"format": "bestaudio/best", "quiet": True,
                 "no_warnings": True, "skip_download": True,
                 "extractor_args": {"youtube": {"player_client": [client]}}}
         try:
@@ -232,6 +232,14 @@ def extract_audio_url(vid):
             if info.get("url"):
                 print("stream client ok:", client, flush=True)
                 return info["url"]
+            fmts = [f for f in info.get("formats") or []
+                    if f.get("url") and f.get("acodec") not in (None, "none")]
+            if fmts:
+                fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
+                                         f.get("abr") or 0))
+                print("stream client ok (format pick):", client,
+                      fmts[-1].get("format_id"), flush=True)
+                return fmts[-1]["url"]
         except Exception as e:
             last = e
             print("stream client failed:", client, str(e)[:120], flush=True)
