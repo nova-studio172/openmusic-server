@@ -26,17 +26,22 @@ from ytmusicapi import YTMusic
 
 yt = YTMusic()
 _cache = {}
+_locks = {}
 CACHE_TTL = 600
 
 
 def cached(key, fn, ttl=CACHE_TTL):
-    now = time.time()
     hit = _cache.get(key)
-    if hit and now - hit[0] < ttl:
+    if hit and time.time() - hit[0] < ttl:
         return hit[1]
-    val = fn()
-    _cache[key] = (now, val)
-    return val
+    lock = _locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        val = fn()
+        _cache[key] = (time.time(), val)
+        return val
 
 
 def artwork(thumbs):
@@ -244,35 +249,45 @@ def do_exact(song, album, artist):
     return {"Tracks": tracks}
 
 
-def extract_audio_url(vid):
+def _extract_client(vid, client):
     import yt_dlp
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True,
+            "socket_timeout": 10,
+            "js_runtimes": {"node": {}},
+            "extractor_args": {"youtube": {"player_client": [client]}}}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(
+            "https://www.youtube.com/watch?v=" + vid, download=False)
+    fmts = [f for f in info.get("formats") or []
+            if f.get("url") and f.get("acodec") not in (None, "none")]
+    if not fmts:
+        raise RuntimeError("no formats for " + client)
+    fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
+                             f.get("ext") == "m4a",
+                             f.get("abr") or 0))
+    print("stream client ok:", client, fmts[-1].get("format_id"),
+          fmts[-1].get("ext"), flush=True)
+    return (fmts[-1]["url"],
+            fmts[-1].get("http_headers")
+            or info.get("http_headers") or {})
+
+
+def extract_audio_url(vid):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     last = None
-    clients = ("visionos", "web_embedded", "mweb", "tv",
-               "web_safari", "web", "android_vr", "ios", "android")
-    for client in clients + ("visionos", "web_embedded") * 4:
-        opts = {"quiet": True,
-                "no_warnings": True, "skip_download": True,
-                "js_runtimes": {"node": {}},
-                "extractor_args": {"youtube": {"player_client": [client]}}}
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(
-                    "https://www.youtube.com/watch?v=" + vid, download=False)
-            fmts = [f for f in info.get("formats") or []
-                    if f.get("url") and f.get("acodec") not in (None, "none")]
-            if fmts:
-                fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
-                                         f.get("ext") == "m4a",
-                                         f.get("abr") or 0))
-                print("stream client ok:", client,
-                      fmts[-1].get("format_id"), fmts[-1].get("ext"),
-                      flush=True)
-                return (fmts[-1]["url"],
-                        fmts[-1].get("http_headers")
-                        or info.get("http_headers") or {})
-        except Exception as e:
-            last = e
-            print("stream client failed:", client, str(e)[:120], flush=True)
+    for clients in (("visionos", "web_embedded", "mweb"),
+                    ("visionos", "web_embedded", "tv"),
+                    ("web_safari", "web", "android_vr")):
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            futs = {ex.submit(_extract_client, vid, c): c
+                    for c in clients}
+            for fut in as_completed(futs):
+                try:
+                    return fut.result()
+                except Exception as e:
+                    last = e
+                    print("stream client failed:", futs[fut],
+                          str(e)[:100], flush=True)
     raise last
 
 
