@@ -115,7 +115,7 @@ def track_obj(t, index=0, album=None):
         "Title": t.get("title") or "",
         "Playback_Clean": (vid + "c") if vid else None,
         "Playback_Explicit": (vid + "e") if (vid and explicit) else None,
-        "Length": int(t.get("duration_seconds") or 0),
+        "Length": 0,  # app adds Length + asset duration; 0 avoids doubling
         "Index": index,
         "Views": parse_count(t.get("views")),
         "Album": album,
