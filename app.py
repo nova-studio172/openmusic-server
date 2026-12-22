@@ -125,9 +125,13 @@ def track_obj(t, index=0, album=None):
 
 def do_search(q):
     def run():
-        songs = yt.search(q, filter="songs", limit=20)
-        albums = yt.search(q, filter="albums", limit=10)
-        artists = yt.search(q, filter="artists", limit=10)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_songs = ex.submit(yt.search, q, filter="songs", limit=20)
+            f_albums = ex.submit(yt.search, q, filter="albums", limit=10)
+            f_artists = ex.submit(yt.search, q, filter="artists", limit=10)
+            songs, albums, artists = (f_songs.result(), f_albums.result(),
+                                      f_artists.result())
         return {
             "Tracks": [track_obj(t, i) for i, t in enumerate(songs)
                        if t.get("videoId")],
@@ -140,7 +144,7 @@ def do_search(q):
                 thumbs=a.get("thumbnails"),
                 subscribers=a.get("subscribers")) for a in artists],
         }
-    return cached(("search", q), run)
+    return cached(("search", q), run, ttl=3600)
 
 
 def do_album(album_id):
@@ -226,7 +230,7 @@ def do_explore():
         with ThreadPoolExecutor(max_workers=7) as ex:
             shelves = [x for x in ex.map(shelf, EXPLORE_SHELVES) if x]
         return {"Shelves": shelves}
-    return cached(("explore",), run)
+    return cached(("explore",), run, ttl=3600)
 
 
 def do_exact(song, album, artist):
@@ -284,6 +288,15 @@ def extract_audio_url(vid):
                   flush=True)
             time.sleep(1)
     raise last
+
+
+def _warm():
+    while True:
+        try:
+            do_explore()
+        except Exception as e:
+            print("warm explore failed:", e, flush=True)
+        time.sleep(1800)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -423,5 +436,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=lambda: _warm(), daemon=True).start()
     port = int(os.environ.get("PORT", "6969"))
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
