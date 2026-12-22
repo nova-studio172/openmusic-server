@@ -12,6 +12,7 @@ IDs are persistent and stateless:
 """
 import difflib
 import subprocess
+import threading
 import sys
 import urllib.request
 import json
@@ -186,15 +187,39 @@ def do_artist(artist_id):
     return cached(("artist", artist_id), run)
 
 
+EXPLORE_SHELVES = [
+    ("New releases", "new album releases 2026"),
+    ("Top in: Pop", "pop album"),
+    ("Top in: Rock", "rock album"),
+    ("Top in: Hip-Hop", "hip hop album"),
+    ("Top in: R&B", "r&b album"),
+    ("Top in: Electronic", "electronic dance album"),
+    ("Top in: Jazz", "jazz album"),
+    ("Top in: Classical", "classical album"),
+    ("Top in: Mandopop", "mandopop album"),
+    ("Top in: K-Pop", "k-pop album"),
+    ("Vibes: Chill", "chill vibes album"),
+    ("Vibes: Focus", "focus study album"),
+    ("Vibes: Workout", "workout energy album"),
+    ("Vibes: Night Drive", "night drive album"),
+]
+
+
 def do_explore():
     def run():
-        shelves = []
-        for shelf in yt.get_home(limit=6):
-            albums = [album_obj(c) for c in shelf.get("contents") or []
-                      if str(c.get("browseId", "")).startswith("MPREb_")]
-            if albums:
-                shelves.append({"Title": shelf.get("title") or "",
-                                "Albums": albums})
+        from concurrent.futures import ThreadPoolExecutor
+        def shelf(item):
+            title, query = item
+            try:
+                results = yt.search(query, filter="albums", limit=20)
+            except Exception as e:
+                print("explore shelf failed:", title, e, flush=True)
+                return None
+            albums = [album_obj(a) for a in results
+                      if a.get("browseId")]
+            return {"Title": title, "Albums": albums} if albums else None
+        with ThreadPoolExecutor(max_workers=7) as ex:
+            shelves = [x for x in ex.map(shelf, EXPLORE_SHELVES) if x]
         return {"Shelves": shelves}
     return cached(("explore",), run)
 
@@ -252,6 +277,7 @@ def extract_audio_url(vid):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, fmt, *args):
         print("%s %s" % (self.command, self.path), flush=True)
 
@@ -312,6 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                 print("stream pipe ok:", client, flush=True)
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/mp4")
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(first)
                 while True:
@@ -359,13 +386,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"PlaybackID": pid, "YT_Video_ID": vid,
                                 "YT_Audio_ID": vid,
                                 "Playback_Audio_URL":
-                                    "https://%s/stream?id=%s" % (host, vid)})
+                                    "https://%s/stream/%s.m4a" % (host, vid)})
+                threading.Thread(
+                    target=lambda: cached(("stream", vid),
+                                          lambda: extract_audio_url(vid)),
+                    daemon=True).start()
             elif u.path == "/exact":
                 self.send_json(do_exact(q("song"), q("album"), q("artist")))
             elif u.path == "/explore":
                 self.send_json(do_explore())
             elif u.path == "/stream":
                 self.proxy_stream(q("id"))
+            elif u.path.startswith("/stream/"):
+                self.proxy_stream(u.path.split("/")[2].rsplit(".", 1)[0])
             elif u.path in ("/playlistinfo", "/playlisttracks"):
                 out = {"name": "", "description": "", "artwork": "",
                        "playlistID": q("id")}
