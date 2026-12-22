@@ -225,7 +225,7 @@ def extract_audio_url(vid):
     for client in ("visionos", "web_embedded", "mweb", "tv",
                    "web_safari", "web", "android_vr", "ios",
                    "android"):
-        opts = {"format": "bestaudio/best", "quiet": True,
+        opts = {"quiet": True,
                 "no_warnings": True, "skip_download": True,
                 "js_runtimes": {"node": {}},
                 "extractor_args": {"youtube": {"player_client": [client]}}}
@@ -233,17 +233,15 @@ def extract_audio_url(vid):
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(
                     "https://www.youtube.com/watch?v=" + vid, download=False)
-            if info.get("url"):
-                print("stream client ok:", client, flush=True)
-                return info["url"], info.get("http_headers") or {}
             fmts = [f for f in info.get("formats") or []
                     if f.get("url") and f.get("acodec") not in (None, "none")]
             if fmts:
                 fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
                                          f.get("ext") == "m4a",
                                          f.get("abr") or 0))
-                print("stream client ok (format pick):", client,
-                      fmts[-1].get("format_id"), flush=True)
+                print("stream client ok:", client,
+                      fmts[-1].get("format_id"), fmts[-1].get("ext"),
+                      flush=True)
                 return (fmts[-1]["url"],
                         fmts[-1].get("http_headers")
                         or info.get("http_headers") or {})
