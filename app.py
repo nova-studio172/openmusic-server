@@ -298,7 +298,8 @@ def extractor_service_url(vid):
 def extract_audio_url(vid):
     last = None
     if os.environ.get("USE_VPNGATE"):
-        for client in ("visionos", "web_embedded"):
+        for client in ("visionos", "web_embedded", "visionos",
+                       "web_embedded", "visionos", "web_embedded"):
             try:
                 return _extract_client(vid, client,
                                        proxy="socks5h://127.0.0.1:7890")
