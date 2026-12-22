@@ -40,7 +40,7 @@ def artwork(thumbs):
     if not thumbs:
         return ""
     url = thumbs[-1].get("url", "")
-    m = re.match(r"https://lh3\.googleusercontent\.com/([^=]+)", url)
+    m = re.match(r"https://(?:lh3|yt3)\.googleusercontent\.com/([^=]+)", url)
     return m.group(1) if m else url
 
 
@@ -145,14 +145,15 @@ def do_album(album_id):
              "thumbnails": d.get("thumbnail", {}).get("thumbnails"),
              "views": d.get("viewCount")}
         alb = track_obj(t)["Album"]
-        alb["Tracks"] = [track_obj(t, 0, album=alb)]
+        alb["Tracks"] = [track_obj(t, 0, album=dict(alb))]
         alb["Features"] = []
         return alb
 
     def run():
         al = yt.get_album(album_id)
         base = album_obj({**al, "browseId": album_id})
-        base["Tracks"] = [track_obj(t, i, album=base)
+        inner = dict(base)
+        base["Tracks"] = [track_obj(t, i, album=inner)
                           for i, t in enumerate(al.get("tracks") or [])
                           if t.get("videoId")]
         base["Features"] = []
@@ -247,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                              lambda: yt.search(q("q"), filter="songs",
                                                limit=5))
                 self.send_json({"Tracks": [track_obj(t, i)
-                                           for i, t in enumerate(res)
+                                           for i, t in enumerate(res[:5])
                                            if t.get("videoId")]})
             elif u.path == "/album":
                 self.send_json(do_album(q("id")))
