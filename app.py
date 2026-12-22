@@ -250,7 +250,7 @@ def do_explore():
 def do_exact(song, album, artist):
     q = " ".join(x for x in [song, artist] if x)
     results = cached(("exact", q),
-                     lambda: yt.search(q, filter="songs", limit=10))
+                     lambda: yt.search(q, filter="songs", limit=5))
     tracks = []
     for i, t in enumerate(results):
         if not t.get("videoId"):
@@ -478,8 +478,16 @@ class Handler(BaseHTTPRequestHandler):
         path = audio_path(vid)
         if os.path.exists(path) and os.path.getsize(path) > 100000:
             return self.serve_file(path)
-        threading.Thread(target=download_audio, args=(vid,),
-                         daemon=True).start()
+        # Wait for the full download so playback is smooth and the
+        # player sees a complete file with correct duration.
+        import time as _time
+        deadline = _time.time() + 90
+        while _time.time() < deadline:
+            if download_audio(vid):
+                return self.serve_file(path)
+            if os.path.exists(path) and os.path.getsize(path) > 100000:
+                return self.serve_file(path)
+            _time.sleep(2)
         for attempt in range(2):
             url, fmt_headers, proxy_port = cached(("stream", vid),
                                       lambda: extract_audio_url(vid), ttl=18000)
