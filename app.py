@@ -225,7 +225,7 @@ def extract_audio_url(vid):
     for client in ("visionos", "web_embedded", "mweb", "tv",
                    "web_safari", "web", "android_vr", "ios",
                    "android"):
-        opts = {"format": "bestaudio/best", "quiet": True,
+        opts = {"format": "bestaudio[ext=m4a]/bestaudio/best", "quiet": True,
                 "no_warnings": True, "skip_download": True,
                 "js_runtimes": {"node": {}},
                 "extractor_args": {"youtube": {"player_client": [client]}}}
@@ -240,6 +240,7 @@ def extract_audio_url(vid):
                     if f.get("url") and f.get("acodec") not in (None, "none")]
             if fmts:
                 fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
+                                         f.get("ext") == "m4a",
                                          f.get("abr") or 0))
                 print("stream client ok (format pick):", client,
                       fmts[-1].get("format_id"), flush=True)
@@ -305,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                  "--js-runtimes", "node",
                  "--extractor-args",
                  "youtube:player_client=" + client,
-                 "-f", "bestaudio/best", "-o", "-",
+                 "-f", "bestaudio[ext=m4a]/bestaudio/best", "-o", "-",
                  "https://www.youtube.com/watch?v=" + vid],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             first = proc.stdout.read(65536)
