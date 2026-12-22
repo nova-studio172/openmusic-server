@@ -219,12 +219,23 @@ def do_exact(song, album, artist):
 
 def extract_audio_url(vid):
     import yt_dlp
-    opts = {"format": "bestaudio[ext=m4a]/bestaudio", "quiet": True,
-            "no_warnings": True, "skip_download": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(
-            "https://music.youtube.com/watch?v=" + vid, download=False)
-    return info["url"]
+    last = None
+    for client in ("android_vr", "ios", "tv", "web_safari", "mweb",
+                   "android", "web"):
+        opts = {"format": "bestaudio[ext=m4a]/bestaudio", "quiet": True,
+                "no_warnings": True, "skip_download": True,
+                "extractor_args": {"youtube": {"player_client": [client]}}}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(
+                    "https://www.youtube.com/watch?v=" + vid, download=False)
+            if info.get("url"):
+                print("stream client ok:", client, flush=True)
+                return info["url"]
+        except Exception as e:
+            last = e
+            print("stream client failed:", client, str(e)[:120], flush=True)
+    raise last
 
 
 class Handler(BaseHTTPRequestHandler):
