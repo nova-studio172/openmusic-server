@@ -11,6 +11,8 @@ IDs are persistent and stateless:
   ArtistID   = YouTube channelId (UC...)
 """
 import difflib
+import subprocess
+import sys
 import urllib.request
 import json
 import os
@@ -277,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
                       flush=True)
                 _cache.pop(("stream", vid), None)
                 if attempt == 1:
-                    raise
+                    self.pipe_ytdlp(vid)
+                    return
         with r:
             self.send_response(r.status)
             for h in ("Content-Type", "Content-Length", "Content-Range",
@@ -290,6 +293,35 @@ class Handler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+
+    def pipe_ytdlp(self, vid):
+        """Fallback: let yt-dlp's own downloader fetch and pipe audio."""
+        for client in ("android_vr", "mweb", "tv", "web_safari"):
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "yt_dlp", "--no-warnings",
+                 "--extractor-args",
+                 "youtube:player_client=" + client,
+                 "-f", "bestaudio/best", "-o", "-",
+                 "https://www.youtube.com/watch?v=" + vid],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            first = proc.stdout.read(65536)
+            if first:
+                print("stream pipe ok:", client, flush=True)
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mp4")
+                self.end_headers()
+                self.wfile.write(first)
+                while True:
+                    chunk = proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                proc.wait()
+                return
+            err = proc.stderr.read().decode(errors="replace")
+            print("stream pipe failed:", client, err[-200:], flush=True)
+            proc.wait()
+        raise RuntimeError("yt-dlp pipe failed for all clients")
 
     def do_GET(self):
         u = urlparse(self.path)
