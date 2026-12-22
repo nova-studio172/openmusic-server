@@ -298,17 +298,19 @@ def extractor_service_url(vid):
 def extract_audio_url(vid):
     last = None
     if os.environ.get("USE_VPNGATE"):
-        for client in ("visionos", "web_embedded", "visionos",
-                       "web_embedded", "visionos", "web_embedded"):
+        for port in (7890, 7891, 7892, 7891, 7892):
+            client = "visionos"
             try:
-                return _extract_client(vid, client,
-                                       proxy="socks5h://127.0.0.1:7890")
+                url, hdrs = _extract_client(
+                    vid, client, proxy=f"socks5h://127.0.0.1:{port}")
+                return url, hdrs, port
             except Exception as e:
                 last = e
                 print("stream vpngate client failed:", client,
                       str(e)[:100], flush=True)
     try:
-        return extractor_service_url(vid)
+        url, hdrs = extractor_service_url(vid)
+        return url, hdrs, None
     except Exception as e:
         last = e
         print("stream extractor-service failed:", str(e)[:120],
@@ -347,9 +349,9 @@ class CurlResponse:
         self.proc.kill()
 
 
-def curl_proxy_open(url, headers):
+def curl_proxy_open(url, headers, port=7890):
     cmd = ["curl", "-sS", "--max-time", "300", "-x",
-           "socks5h://127.0.0.1:7890", "-D", "-"]
+           f"socks5h://127.0.0.1:{port}", "-D", "-"]
     for k, v in headers.items():
         cmd += ["-H", f"{k}: {v}"]
     cmd.append(url)
@@ -388,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def proxy_stream(self, vid):
         for attempt in range(2):
-            url, fmt_headers = cached(("stream", vid),
+            url, fmt_headers, proxy_port = cached(("stream", vid),
                                       lambda: extract_audio_url(vid), ttl=18000)
             headers = dict(fmt_headers)
             headers.setdefault("User-Agent", "Mozilla/5.0")
@@ -396,8 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                 headers["Range"] = self.headers["Range"]
             req = urllib.request.Request(url, headers=headers)
             try:
-                if os.environ.get("USE_VPNGATE"):
-                    r = curl_proxy_open(url, headers)
+                if proxy_port:
+                    r = curl_proxy_open(url, headers, proxy_port)
                 else:
                     r = urllib.request.urlopen(req, timeout=30)
                 break

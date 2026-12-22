@@ -1,7 +1,19 @@
 #!/bin/sh
 set -x
 gen_config() {
-  python3 /opt/vgas/scripts/build_clash.py --country JP,KR --tcp-only --out /tmp/vg.yaml
+  python3 /opt/vgas/scripts/build_clash.py --country JP,KR --tcp-only --out /tmp/vg.yaml && cat >> /tmp/vg.yaml <<'YAML'
+listeners:
+  - name: kr-in
+    type: socks
+    port: 7891
+    listen: 127.0.0.1
+    proxy: "自动切换-KR"
+  - name: jp-in
+    type: socks
+    port: 7892
+    listen: 127.0.0.1
+    proxy: "自动切换-JP"
+YAML
 }
 gen_config || echo "vpngate config generation failed"
 if [ -f /tmp/vg.yaml ]; then
