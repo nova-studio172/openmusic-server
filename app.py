@@ -273,21 +273,16 @@ def _extract_client(vid, client):
 
 
 def extract_audio_url(vid):
-    from concurrent.futures import ThreadPoolExecutor, as_completed
     last = None
-    for clients in (("visionos", "web_embedded", "mweb"),
-                    ("visionos", "web_embedded", "tv"),
-                    ("web_safari", "web", "android_vr")):
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            futs = {ex.submit(_extract_client, vid, c): c
-                    for c in clients}
-            for fut in as_completed(futs):
-                try:
-                    return fut.result()
-                except Exception as e:
-                    last = e
-                    print("stream client failed:", futs[fut],
-                          str(e)[:100], flush=True)
+    for client in ("visionos", "web_embedded", "visionos",
+                   "web_embedded", "mweb", "tv"):
+        try:
+            return _extract_client(vid, client)
+        except Exception as e:
+            last = e
+            print("stream client failed:", client, str(e)[:100],
+                  flush=True)
+            time.sleep(1)
     raise last
 
 
