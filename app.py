@@ -220,8 +220,8 @@ def do_exact(song, album, artist):
 def extract_audio_url(vid):
     import yt_dlp
     last = None
-    for client in ("android_vr", "ios", "tv", "web_safari", "mweb",
-                   "android", "web"):
+    for client in ("mweb", "tv", "web_safari", "web", "android_vr",
+                   "ios", "android"):
         opts = {"format": "bestaudio/best", "quiet": True,
                 "no_warnings": True, "skip_download": True,
                 "extractor_args": {"youtube": {"player_client": [client]}}}
