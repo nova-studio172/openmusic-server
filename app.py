@@ -282,9 +282,11 @@ def _extract_client(vid, client, proxy=None):
             if f.get("url") and f.get("acodec") not in (None, "none")]
     if not fmts:
         raise RuntimeError("no formats for " + client)
+    # Prefer low-bitrate m4a: volunteer-node bandwidth is the bottleneck,
+    # 48-64kbps downloads ~2-3x faster than 128kbps with acceptable quality.
     fmts.sort(key=lambda f: (f.get("vcodec") in (None, "none"),
                              f.get("ext") == "m4a",
-                             f.get("abr") or 0))
+                             -abs((f.get("abr") or 128) - 64)))
     print("stream client ok:", client, fmts[-1].get("format_id"),
           fmts[-1].get("ext"), flush=True)
     return (fmts[-1]["url"],
