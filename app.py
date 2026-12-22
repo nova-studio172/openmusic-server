@@ -90,6 +90,20 @@ def album_obj(al, fallback_artist=None):
     }
 
 
+def duration_seconds(t):
+    if t.get("duration_seconds"):
+        return int(t["duration_seconds"])
+    d = t.get("duration") or ""
+    parts = str(d).split(":")
+    try:
+        secs = 0
+        for p in parts:
+            secs = secs * 60 + int(p)
+        return secs
+    except ValueError:
+        return 0
+
+
 def track_obj(t, index=0, album=None):
     vid = t.get("videoId") or ""
     artists = [artist_obj(a) for a in t.get("artists") or []]
@@ -115,7 +129,7 @@ def track_obj(t, index=0, album=None):
         "Title": t.get("title") or "",
         "Playback_Clean": (vid + "c") if vid else None,
         "Playback_Explicit": (vid + "e") if (vid and explicit) else None,
-        "Length": 0,  # app adds Length + asset duration; 0 avoids doubling
+        "Length": duration_seconds(t),
         "Index": index,
         "Views": parse_count(t.get("views")),
         "Album": album,
@@ -220,7 +234,7 @@ def do_explore():
         def shelf(item):
             title, query = item
             try:
-                results = yt.search(query, filter="albums", limit=20)
+                results = yt.search(query, filter="albums", limit=12)
             except Exception as e:
                 print("explore shelf failed:", title, e, flush=True)
                 return None
@@ -375,6 +389,48 @@ def curl_proxy_open(url, headers, port=7890):
     return CurlResponse(proc, status, hdrs)
 
 
+AUDIO_DIR = "/tmp/audio"
+_downloading = set()
+_dl_lock = threading.Lock()
+
+
+def audio_path(vid):
+    return os.path.join(AUDIO_DIR, vid + ".m4a")
+
+
+def download_audio(vid):
+    """Download full audio via the same proxy into a disk cache."""
+    path = audio_path(vid)
+    if os.path.exists(path) and os.path.getsize(path) > 100000:
+        return path
+    with _dl_lock:
+        if vid in _downloading:
+            return None
+        _downloading.add(vid)
+    try:
+        os.makedirs(AUDIO_DIR, exist_ok=True)
+        url, fmt_headers, proxy_port = cached(
+            ("stream", vid), lambda: extract_audio_url(vid), ttl=18000)
+        tmp = path + ".part"
+        cmd = ["curl", "-sS", "--max-time", "300", "-o", tmp]
+        if proxy_port:
+            cmd += ["-x", f"socks5h://127.0.0.1:{proxy_port}"]
+        for k, v in fmt_headers.items():
+            cmd += ["-H", f"{k}: {v}"]
+        cmd.append(url)
+        subprocess.run(cmd, check=True, capture_output=True)
+        if os.path.getsize(tmp) > 100000:
+            os.rename(tmp, path)
+            print("audio cached", vid, os.path.getsize(path), flush=True)
+            return path
+    except Exception as e:
+        print("audio download failed", vid, str(e)[:120], flush=True)
+    finally:
+        with _dl_lock:
+            _downloading.discard(vid)
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, fmt, *args):
@@ -388,7 +444,42 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def serve_file(self, path):
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            try:
+                s, _, e = rng[6:].partition("-")
+                start = int(s) if s else 0
+                end = int(e) if e else size - 1
+            except ValueError:
+                pass
+        end = min(end, size - 1)
+        self.send_response(206 if rng else 200)
+        self.send_header("Content-Type", "audio/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if rng:
+            self.send_header("Content-Range",
+                             f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                chunk = f.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     def proxy_stream(self, vid):
+        path = audio_path(vid)
+        if os.path.exists(path) and os.path.getsize(path) > 100000:
+            return self.serve_file(path)
+        threading.Thread(target=download_audio, args=(vid,),
+                         daemon=True).start()
         for attempt in range(2):
             url, fmt_headers, proxy_port = cached(("stream", vid),
                                       lambda: extract_audio_url(vid), ttl=18000)
@@ -461,22 +552,7 @@ class Handler(BaseHTTPRequestHandler):
         p = parse_qs(u.query)
         q = lambda k: (p.get(k) or [""])[0]
         try:
-            if u.path == "/debug/proxy":
-                import subprocess
-                out = subprocess.run(
-                    ["curl", "-s", "--max-time", "20", "-x",
-                     "socks5h://127.0.0.1:7890", "https://api.ipify.org"],
-                    capture_output=True, text=True)
-                self.send_json({"exit_ip": out.stdout.strip(),
-                                "err": out.stderr[:200]})
-            elif u.path == "/debug/extract":
-                try:
-                    url, _ = _extract_client(q("id"), "visionos",
-                                             proxy="socks5h://127.0.0.1:7890")
-                    self.send_json({"ok": True, "host": url.split("/")[2]})
-                except Exception as e:
-                    self.send_json({"ok": False, "err": str(e)[:300]})
-            elif u.path == "/status":
+            if u.path == "/status":
                 self.send_json({
                     "online": True,
                     "title": "Nova Studio Openmusic",
@@ -505,10 +581,8 @@ class Handler(BaseHTTPRequestHandler):
                                 "YT_Audio_ID": vid,
                                 "Playback_Audio_URL":
                                     "https://%s/stream/%s.m4a" % (host, vid)})
-                threading.Thread(
-                    target=lambda: cached(("stream", vid),
-                                          lambda: extract_audio_url(vid), ttl=18000),
-                    daemon=True).start()
+                threading.Thread(target=download_audio, args=(vid,),
+                                 daemon=True).start()
             elif u.path == "/exact":
                 self.send_json(do_exact(q("song"), q("album"), q("artist")))
             elif u.path == "/explore":
