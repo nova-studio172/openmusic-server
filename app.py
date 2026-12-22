@@ -424,6 +424,13 @@ class Handler(BaseHTTPRequestHandler):
                     capture_output=True, text=True)
                 self.send_json({"exit_ip": out.stdout.strip(),
                                 "err": out.stderr[:200]})
+            elif u.path == "/debug/extract":
+                try:
+                    url, _ = _extract_client(q("id"), "visionos",
+                                             proxy="socks5h://127.0.0.1:7890")
+                    self.send_json({"ok": True, "host": url.split("/")[2]})
+                except Exception as e:
+                    self.send_json({"ok": False, "err": str(e)[:300]})
             elif u.path == "/status":
                 self.send_json({
                     "online": True,
